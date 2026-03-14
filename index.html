@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Pitch Trainer</title>
+
+<style>
+
+body{
+margin:0;
+font-family:sans-serif;
+text-align:center;
+background:linear-gradient(135deg,#5f9cff,#8fd3f4);
+display:flex;
+justify-content:center;
+align-items:center;
+min-height:100vh;
+}
+
+.card{
+background:white;
+padding:25px;
+border-radius:20px;
+box-shadow:0 10px 30px rgba(0,0,0,0.2);
+width:90%;
+max-width:420px;
+}
+
+#note{
+font-size:70px;
+font-weight:bold;
+margin-top:10px;
+}
+
+/* LEDチューナー */
+
+.tuner-bars{
+display:flex;
+justify-content:center;
+gap:6px;
+margin:25px 0;
+}
+
+.bar{
+width:16px;
+height:42px;
+background:#ddd;
+border-radius:6px;
+transition:0.2s;
+}
+
+/* ボタン */
+
+button{
+padding:10px 15px;
+border:none;
+border-radius:10px;
+background:#5f9cff;
+color:white;
+font-size:16px;
+margin:5px;
+}
+
+button:hover{
+background:#4a85e0;
+}
+
+.note-buttons{
+margin-top:10px;
+display:grid;
+grid-template-columns:repeat(4,1fr);
+gap:6px;
+}
+
+input[type=range]{
+width:100%;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="card">
+
+<h2>🎵 チューナー</h2>
+
+<div class="tuner-bars">
+
+<div class="bar" id="b1"></div>
+<div class="bar" id="b2"></div>
+<div class="bar" id="b3"></div>
+<div class="bar" id="b4"></div>
+<div class="bar" id="b5"></div>
+<div class="bar" id="b6"></div>
+<div class="bar" id="b7"></div>
+
+</div>
+
+<div id="note">--</div>
+
+<button onclick="startMic()">🎤開始</button>
+<button onclick="stopMic()">停止</button>
+
+<hr>
+
+<h3>音を出す</h3>
+
+<div class="note-buttons">
+
+<button onclick="playTone(130.81)">C3</button>
+<button onclick="playTone(146.83)">D3</button>
+<button onclick="playTone(164.81)">E3</button>
+<button onclick="playTone(174.61)">F3</button>
+
+<button onclick="playTone(196)">G3</button>
+<button onclick="playTone(220)">A3</button>
+<button onclick="playTone(246.94)">B3</button>
+<button onclick="playTone(261.63)">C4</button>
+
+</div>
+
+<button onclick="stopTone()">音停止</button>
+
+<br><br>
+
+音量
+<input type="range" min="0" max="2" step="0.01" value="0.6" id="volume">
+
+</div>
+
+<script>
+
+const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+let oscillator=null;
+
+let gainNode=audioContext.createGain();
+
+gainNode.gain.value=0.6;
+gainNode.connect(audioContext.destination);
+
+document.getElementById("volume").oninput=function(){
+gainNode.gain.value=this.value;
+};
+
+function playTone(freq){
+
+stopTone();
+
+oscillator=audioContext.createOscillator();
+
+oscillator.frequency.value=freq;
+
+oscillator.connect(gainNode);
+
+oscillator.start();
+
+}
+
+function stopTone(){
+
+if(oscillator){
+
+oscillator.stop();
+oscillator.disconnect();
+oscillator=null;
+
+}
+
+}
+
+let analyser;
+let detecting=false;
+let stream;
+
+async function startMic(){
+
+stream=await navigator.mediaDevices.getUserMedia({audio:true});
+
+const source=audioContext.createMediaStreamSource(stream);
+
+analyser=audioContext.createAnalyser();
+
+source.connect(analyser);
+
+detecting=true;
+
+detectPitch();
+
+}
+
+function stopMic(){
+
+detecting=false;
+
+if(stream){
+stream.getTracks().forEach(track=>track.stop());
+}
+
+document.getElementById("note").innerText="--";
+
+}
+
+let smoothCent=0;
+
+function detectPitch(){
+
+if(!detecting)return;
+
+const buffer=new Float32Array(2048);
+
+analyser.getFloatTimeDomainData(buffer);
+
+const freq=autoCorrelate(buffer,audioContext.sampleRate);
+
+if(freq!=-1){
+
+let noteData=freqToNote(freq);
+
+document.getElementById("note").innerText=noteData.note;
+
+smoothCent=smoothCent*0.8+noteData.cent*0.2;
+
+updateBars(smoothCent);
+
+}
+
+requestAnimationFrame(detectPitch);
+
+}
+
+function updateBars(cent){
+
+let bars=["b1","b2","b3","b4","b5","b6","b7"];
+
+bars.forEach(id=>{
+document.getElementById(id).style.background="#ddd";
+});
+
+if(cent<-30){
+document.getElementById("b1").style.background="#ff4d4d";
+}
+else if(cent<-15){
+document.getElementById("b2").style.background="#ff9800";
+}
+else if(cent<-5){
+document.getElementById("b3").style.background="#ffc107";
+}
+else if(Math.abs(cent)<=5){
+document.getElementById("b4").style.background="#4caf50";
+}
+else if(cent<15){
+document.getElementById("b5").style.background="#ffc107";
+}
+else if(cent<30){
+document.getElementById("b6").style.background="#ff9800";
+}
+else{
+document.getElementById("b7").style.background="#ff4d4d";
+}
+
+}
+
+function freqToNote(freq){
+
+const A4=440;
+
+let noteNum=12*Math.log2(freq/A4);
+
+let midi=Math.round(noteNum)+69;
+
+const notes=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+
+let note=notes[midi%12];
+
+let octave=Math.floor(midi/12)-1;
+
+let refFreq=A4*Math.pow(2,(midi-69)/12);
+
+let cent=Math.floor(1200*Math.log2(freq/refFreq));
+
+return{
+note:note+octave,
+cent:cent
+}
+
+}
+
+function autoCorrelate(buf,sampleRate){
+
+let SIZE=buf.length;
+
+let rms=0;
+
+for(let i=0;i<SIZE;i++){
+let val=buf[i];
+rms+=val*val;
+}
+
+rms=Math.sqrt(rms/SIZE);
+if(rms<0.01)return -1;
+
+let r1=0,r2=SIZE-1,threshold=0.2;
+
+for(let i=0;i<SIZE/2;i++){
+if(Math.abs(buf[i])<threshold){
+r1=i;
+break;
+}
+}
+
+for(let i=1;i<SIZE/2;i++){
+if(Math.abs(buf[SIZE-i])<threshold){
+r2=SIZE-i;
+break;
+}
+}
+
+buf=buf.slice(r1,r2);
+SIZE=buf.length;
+
+let c=new Array(SIZE).fill(0);
+
+for(let i=0;i<SIZE;i++){
+for(let j=0;j<SIZE-i;j++){
+c[i]+=buf[j]*buf[j+i];
+}
+}
+
+let d=0;
+while(c[d]>c[d+1])d++;
+
+let maxval=-1,maxpos=-1;
+
+for(let i=d;i<SIZE;i++){
+if(c[i]>maxval){
+maxval=c[i];
+maxpos=i;
+}
+}
+
+let T0=maxpos;
+
+return sampleRate/T0;
+
+}
+
+</script>
+
+</body>
+</html>
